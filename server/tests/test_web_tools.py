@@ -80,10 +80,16 @@ def test_live_bing_search():
 
 
 def test_live_cpu_asr_nezha():
+    import pytest
+
     model_dir = MINI_ROOT / "models" / "faster-whisper-tiny"
     wav_path = MINI_ROOT / "assets" / "ref_audio" / "nezha.wav"
-    assert model_dir.exists(), f"Missing ASR model: {model_dir}"
-    assert wav_path.exists(), f"Missing test wav: {wav_path}"
+    if not model_dir.exists() or not wav_path.exists():
+        pytest.skip("Scheme A faster-whisper-tiny model or nezha.wav not present")
+    try:
+        import faster_whisper  # noqa: F401
+    except ImportError:
+        pytest.skip("faster-whisper not installed (Scheme B pipeline mode)")
 
     data, sr = sf.read(str(wav_path), dtype="float32", always_2d=False)
     if data.ndim > 1:

@@ -1,7 +1,7 @@
 @echo off
 setlocal
 chcp 65001 >nul
-title MiniCPM-o 4.5 Voice Gateway
+title Voice Gateway (v2.1.0)
 
 set "MINI_ROOT=%~dp0"
 if "%MINI_ROOT:~-1%"=="\" set "MINI_ROOT=%MINI_ROOT:~0,-1%"
@@ -30,7 +30,7 @@ set "https_proxy="
 set "all_proxy="
 
 set "PORT=8765"
-set "MODE_LABEL=MiniCPM-o 4.5 Voice Gateway"
+set "MODE_LABEL=Voice Gateway [PIPELINE MODE: SenseVoice + DeepSeek + VoxCPM]"
 if /I "%~1"=="mock" (
     set "MINICPM_ENGINE=mock"
     set "MODE_LABEL=MiniCPM-o Gateway [MOCK MODE - 0 VRAM]"

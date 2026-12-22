@@ -1,4 +1,4 @@
-# MiniCPM-o & Pipeline 局域网实时语音陪聊机器人 (`v2.0.0`)
+# MiniCPM-o & Pipeline 局域网实时语音陪聊机器人 (`v2.1.0`)
 
 基于 **Waveshare ESP32-C6-ePaper-1.54** 开发板与本地 Windows PC（**RTX 5060 Ti 16 GB**）构建的局域网实时流式 AI 语音陪聊机器人，现支持**双引擎一键切换**：
 - **方案 B（`pipeline`，`v2.0.0` 新增）**：本地 **SenseVoice-Small ONNX** 听写 + **CAM++** 家庭成员声纹识别 + **DeepSeek V4.1 Flash** 云端大脑（长记忆 + 联网 Tool Calling）+ **VoxCPM-0.5B** 流式音色克隆（显存仅 **`~4.3–4.5 GB`**）。

@@ -8,7 +8,7 @@ server:
 
 engine:
   # "mock" for zero-VRAM loopback testing, "minicpm_o" for MiniCPM-o 4.5, "pipeline" for Scheme B (local ASR/TTS/SpeakerID + cloud LLM)
-  type: "minicpm_o"
+  type: "pipeline"
   model_dir: "../models/MiniCPM-o-4_5"
   # Keep vision disabled to stay safely inside 16 GB VRAM
   init_vision: false

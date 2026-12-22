@@ -2,6 +2,17 @@
 
 本项目遵循语义化版本号（`MAJOR.MINOR.PATCH`）。
 
+## [v2.1.0] - 2026-12-22
+
+### 变更与精简
+- **默认切换至方案 B（`pipeline` 模式）**：[server/config.yaml](server/config.yaml) 中 `engine.type` 默认值改为 `"pipeline"`，开箱即用本地 SenseVoice ASR + CAM++ 声纹 + DeepSeek V4.1 Flash + VoxCPM-0.5B。
+- **启动器更新**：[start-voice-server.bat](start-voice-server.bat) 无参数双击启动的窗口标题与模式标签更新为 `v2.1.0` `PIPELINE MODE`。
+- **测试套件兼容精简环境**：[server/tests/test_web_tools.py](server/tests/test_web_tools.py) 在未保留老方案 A 的 `faster-whisper-tiny` / `nezha.wav` 或未安装 `faster-whisper` 时自动 `pytest.skip`，确保纯净方案 B 环境测试全绿（`16 passed, 1 skipped`）。
+
+> 本次配套完成本地旧方案 A 模型权重、pip 缓存与专用依赖包清理（释放约 `22.79 GB`），`MiniCPM-o/` 运行体积降至 **`9.47 GB`**。
+
+---
+
 ## [v2.0.0] - 2026-12-22
 
 ### 新增
