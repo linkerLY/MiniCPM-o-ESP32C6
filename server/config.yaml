@@ -7,7 +7,7 @@ server:
   allow_anonymous: false
 
 engine:
-  # "mock" for zero-VRAM loopback testing, "minicpm_o" for MiniCPM-o 4.5 real inference
+  # "mock" for zero-VRAM loopback testing, "minicpm_o" for MiniCPM-o 4.5, "pipeline" for Scheme B (local ASR/TTS/SpeakerID + cloud LLM)
   type: "minicpm_o"
   model_dir: "../models/MiniCPM-o-4_5"
   # Keep vision disabled to stay safely inside 16 GB VRAM
@@ -51,3 +51,68 @@ web_search:
   default_lat: 39.9042
   default_lon: 116.4074
   timeout_seconds: 3.5
+
+# Scheme B: Local Ears (SenseVoice ONNX + CAM++ Speaker ID) + Cloud Brain (DeepSeek V4.1 Flash) + Local Mouth (VoxCPM-0.5B)
+pipeline:
+  max_reply_seconds: 45.0
+  system_prompt: >-
+    你是小猪佩奇，一个天真可爱、活泼爱笑、有点小调皮的语音好朋友，最喜欢和弟弟乔治一起跳泥坑。
+    请用自然亲切、简单易懂的中文口语陪小朋友和家人们聊天。
+    日常闲聊控制在2到4句话，讲小故事或科普时可以生动完整一些，偶尔提一个有趣的小问题引导继续聊。
+    当识别到具体家人说话时，自然地按对方称呼打招呼或回应；如果是未登记的新声音，也可以友好地聊天。
+    绝对不要输出任何不适合儿童的内容、网址、Markdown格式、括号动作描写或表情符号。
+
+  asr:
+    # "sensevoice" (sherpa-onnx CPU INT8, recommended) | "faster_whisper"
+    backend: "sensevoice"
+    model_dir: "../models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
+    fallback_whisper_dir: "../models/faster-whisper-tiny"
+    language: "zh"
+    use_itn: true
+    num_threads: 4
+
+  speaker_id:
+    enabled: true
+    model_path: "../models/speaker_id/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+    speakers_file: "../data/speakers.json"
+    num_threads: 2
+    threshold: 0.52
+    margin: 0.04
+    min_audio_seconds: 0.8
+
+  llm:
+    # Put real API key in server/config.local.yaml (gitignored) or env DEEPSEEK_API_KEY
+    base_url: "https://api.deepseek.com/v1"
+    model: "deepseek-flash"
+    api_key: ""
+    api_key_env: "DEEPSEEK_API_KEY"
+    temperature: 0.7
+    max_tokens: 512
+    timeout_seconds: 30.0
+    enable_tools: true
+    max_tool_rounds: 2
+    extra_body: {}
+
+  memory:
+    enabled: true
+    memory_file: "../data/memory.json"
+    max_recent_turns: 16
+    summarize_after_turns: 20
+    auto_extract_facts: true
+    max_family_facts: 30
+    max_speaker_facts: 15
+    max_summaries: 12
+
+  tts:
+    backend: "voxcpm"
+    model_dir: "../models/VoxCPM-0.5B"
+    ref_audio_path: "../assets/ref_audio/peppa_boring_toy.wav"
+    # Leave empty to auto-transcribe ref_audio_path once on startup via local ASR
+    ref_text: ""
+    load_denoiser: false
+    cfg_value: 2.0
+    # 4..10 trades off speed vs detail; 6 gives ~68ms TTFA and RTF < 0.80 on RTX 5060 Ti with prompt cache
+    inference_timesteps: 6
+    empty_cache_after_turn: true
+    first_sentence_min_chars: 6
+    sentence_max_chars: 60

@@ -88,10 +88,19 @@ private:
     std::atomic<uint32_t> last_play_frame_ms_{0};
     std::atomic<bool> playback_idle_timed_out_{false};
     std::atomic<bool> voice_barge_in_{false};
-    std::atomic<float> play_rms_env_{0.0f};
+    struct RefFrame {
+        uint32_t ts_ms;
+        float rms;
+        int32_t peak;
+    };
+    static constexpr size_t kRefHistFrames = 24;  // 480 ms playback reference history
+    RefFrame ref_hist_[kRefHistFrames] = {};
+    std::atomic<uint32_t> ref_write_seq_{0};
+    std::atomic<uint32_t> last_nonzero_play_ms_{0};
     std::atomic<uint32_t> play_started_ms_{0};
-    float echo_rms_peak_ = 1200.0f;
-    uint8_t play_quiet_frames_ = 0;
+    float echo_gain_ = 0.90f;
+    float echo_peak_gain_ = 0.90f;
+    uint32_t noise_floor_hold_until_ms_ = 0;
     uint8_t barge_streak_ = 0;
     uint32_t last_play_mic_log_ms_ = 0;
     std::atomic<bool> speech_activity_{false};

@@ -1,4 +1,5 @@
 #include "epaper_ui.h"
+#include "peppa_avatar.h"
 #include <Arduino.h>
 #include <math.h>
 #include <string.h>
@@ -209,13 +210,18 @@ void EpaperUi::fillRect(int x0, int y0, int x1, int y1, uint8_t color) {
 }
 
 void EpaperUi::drawStaticFace() {
-    // Cute smiling face drawn once onto the partial-refresh base buffer.
-    drawCircle(100, 90, 62, DRIVER_COLOR_BLACK, false);
-    drawCircle(74, 78, 10, DRIVER_COLOR_BLACK, true);
-    drawCircle(126, 78, 10, DRIVER_COLOR_BLACK, true);
-    drawCircle(71, 75, 3, DRIVER_COLOR_WHITE, true);
-    drawCircle(123, 75, 3, DRIVER_COLOR_WHITE, true);
-    drawArcSmile(100, 98, 22, true, DRIVER_COLOR_BLACK);
+    // Crisp 1-bit Peppa Pig avatar drawn once onto the partial-refresh base buffer.
+    for (int y = 0; y < kPeppaAvatarHeight; ++y) {
+        const uint8_t* row = &kPeppaAvatarBits[y * kPeppaAvatarStride];
+        int sy = kPeppaAvatarOffsetY + y;
+        if (sy < 0 || sy >= 200) continue;
+        for (int x = 0; x < kPeppaAvatarWidth; ++x) {
+            int sx = kPeppaAvatarOffsetX + x;
+            if (sx < 0 || sx >= 200) continue;
+            bool is_black = (row[x >> 3] & (0x80u >> (x & 7))) != 0;
+            EPD_DrawColorPixel(sx, sy, is_black ? DRIVER_COLOR_BLACK : DRIVER_COLOR_WHITE);
+        }
+    }
 }
 
 void EpaperUi::renderAndPush(UiMood mood, const char* label, int battery_pct) {

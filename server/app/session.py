@@ -56,6 +56,9 @@ class DeviceSession:
         self.low_watermark_bytes = int(audio_cfg.get("low_watermark_bytes", 2048))
 
         self.max_reply_seconds = float(eng_cfg.get("max_reply_seconds", 20.0))
+        pref_max = getattr(engine, "preferred_max_reply_seconds", None)
+        if pref_max is not None:
+            self.max_reply_seconds = float(pref_max)
         self.reset_every_turns = int(eng_cfg.get("reset_every_turns", 8))
         self.vram_reset_threshold_gb = float(eng_cfg.get("vram_reset_threshold_gb", 12.5))
 
@@ -282,36 +285,41 @@ class DeviceSession:
             )
 
             dur_s = utterance_pcm16_16k.size / self.device_rate
+            handles_asr_and_web = bool(getattr(self.engine, "handles_asr_and_web", False))
             transcript = ""
             extra_context = ""
-            if self.web_helper is not None and self.web_helper.enabled:
-                transcript, extra_context = await self.web_helper.build_context(utterance_pcm16_16k)
-                if rms > 0.0 and rms < 260.0 and len(transcript.strip()) < 2:
-                    chat_log.info("[跳过] 低音量非语音 (%.2fs, rms=%.0f, asr=%s)", dur_s, rms, transcript.strip())
-                    await self.send_json(
-                        {"type": "audio.end", "turn_id": turn_id, "total_samples": 0}
-                    )
-                    if self.chat_active:
-                        await self.set_state("listening", "Listening")
-                    return
-                if extra_context:
-                    logger.info(
-                        "[%s] web_context turn=%d query=%s ctx=%s",
-                        self.device_id,
-                        turn_id,
-                        transcript[:60],
-                        extra_context[:160],
-                    )
-                    chat_log.info("[联网] %s", extra_context[:180])
+            logged_user = False
+            logged_web = False
+            if not handles_asr_and_web:
+                if self.web_helper is not None and self.web_helper.enabled:
+                    transcript, extra_context = await self.web_helper.build_context(utterance_pcm16_16k)
+                    if rms > 0.0 and rms < 260.0 and len(transcript.strip()) < 2:
+                        chat_log.info("[跳过] 低音量非语音 (%.2fs, rms=%.0f, asr=%s)", dur_s, rms, transcript.strip())
+                        await self.send_json(
+                            {"type": "audio.end", "turn_id": turn_id, "total_samples": 0}
+                        )
+                        if self.chat_active:
+                            await self.set_state("listening", "Listening")
+                        return
+                    if extra_context:
+                        logger.info(
+                            "[%s] web_context turn=%d query=%s ctx=%s",
+                            self.device_id,
+                            turn_id,
+                            transcript[:60],
+                            extra_context[:160],
+                        )
+                        chat_log.info("[联网] %s", extra_context[:180])
 
-            chat_log.info(
-                "[用户] %s (%.1fs, rms=%.0f)",
-                transcript.strip() or "<语音输入>",
-                dur_s,
-                rms,
-            )
+                chat_log.info(
+                    "[用户] %s (%.1fs, rms=%.0f)",
+                    transcript.strip() or "<语音输入>",
+                    dur_s,
+                    rms,
+                )
 
-            async with asyncio.timeout(45.0):
+            reply_timeout_s = max(45.0, self.max_reply_seconds + 20.0)
+            async with asyncio.timeout(reply_timeout_s):
                 gen = self.engine.generate_reply(
                     utterance_pcm16_16k,
                     turn_id,
@@ -329,6 +337,28 @@ class DeviceSession:
                                 self.chat_active,
                             )
                             return
+                        if handles_asr_and_web:
+                            if not logged_user and (chunk.user_transcript or chunk.speaker_label):
+                                logged_user = True
+                                spk_prefix = f"[{chunk.speaker_label}] " if chunk.speaker_label else ""
+                                transcript = chunk.user_transcript
+                                chat_log.info(
+                                    "[用户] %s%s (%.1fs, rms=%.0f)",
+                                    spk_prefix,
+                                    chunk.user_transcript.strip() or "<无语音>",
+                                    dur_s,
+                                    rms,
+                                )
+                            if not logged_web and chunk.web_context:
+                                logged_web = True
+                                logger.info(
+                                    "[%s] web_context turn=%d query=%s ctx=%s",
+                                    self.device_id,
+                                    turn_id,
+                                    transcript[:60],
+                                    chunk.web_context[:160],
+                                )
+                                chat_log.info("[联网] %s", chunk.web_context[:180])
                         if chunk.text:
                             reply_texts.append(chunk.text)
                         if chunk.pcm_float32 is not None and chunk.pcm_float32.size > 0:
@@ -394,6 +424,11 @@ class DeviceSession:
                     }
                 )
                 short = "".join(reply_texts).strip()
+                if handles_asr_and_web and total_out_samples == 0 and not short:
+                    chat_log.info("[跳过] 未识别到有效语音 (%.2fs, rms=%.0f)", dur_s, rms)
+                    await self.set_state("listening", "Listening")
+                    return
+
                 logger.info(
                     "[%s] reply done turn=%d samples=%d (%.2fs) text=%s",
                     self.device_id,
@@ -413,21 +448,22 @@ class DeviceSession:
                 await self.set_state("listening", "Listening")
 
                 # Periodic KV cache soft-reset / VRAM guard (do NOT re-inject verbatim past replies)
-                self.turns_since_reset += 1
-                if (
-                    self.turns_since_reset >= self.reset_every_turns
-                    or vram_gb >= self.vram_reset_threshold_gb
-                ):
-                    logger.info(
-                        "[%s] soft-resetting engine (turns=%d, vram=%.2f GB)",
-                        self.device_id,
-                        self.turns_since_reset,
-                        vram_gb,
-                    )
-                    chat_log.info("[状态] 自动清理显存缓存 (轮次=%d, 显存=%.2f GB)", self.turns_since_reset, vram_gb)
-                    self.history_summaries.clear()
-                    await self.engine.reset_session(summary="")
-                    self.turns_since_reset = 0
+                if getattr(self.engine, "auto_reset_enabled", True):
+                    self.turns_since_reset += 1
+                    if (
+                        self.turns_since_reset >= self.reset_every_turns
+                        or vram_gb >= self.vram_reset_threshold_gb
+                    ):
+                        logger.info(
+                            "[%s] soft-resetting engine (turns=%d, vram=%.2f GB)",
+                            self.device_id,
+                            self.turns_since_reset,
+                            vram_gb,
+                        )
+                        chat_log.info("[状态] 自动清理显存缓存 (轮次=%d, 显存=%.2f GB)", self.turns_since_reset, vram_gb)
+                        self.history_summaries.clear()
+                        await self.engine.reset_session(summary="")
+                        self.turns_since_reset = 0
 
         except asyncio.CancelledError:
             logger.info("[%s] turn=%d cancelled", self.device_id, turn_id)

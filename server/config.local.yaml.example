@@ -1,0 +1,9 @@
+# Local secret overrides (copy to config.local.yaml — already in .gitignore)
+# Do NOT commit real API keys to git.
+
+pipeline:
+  llm:
+    api_key: "sk-your-deepseek-api-key-here"
+    # Optional overrides:
+    # base_url: "https://api.deepseek.com/v1"
+    # model: "deepseek-flash"

@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
     [switch]$Mock,
+    [ValidateSet('', 'mock', 'minicpm_o', 'pipeline')]
+    [string]$Engine = '',
     [string]$BindHost = '0.0.0.0',
     [int]$Port = 8765
 )
@@ -21,10 +23,13 @@ $env:HF_HOME = Join-Path $cacheRoot 'hf'
 $env:MODELSCOPE_CACHE = Join-Path $cacheRoot 'modelscope'
 if ($Mock) {
     $env:MINICPM_ENGINE = 'mock'
-    Write-Host "Starting MiniCPM-o gateway in MOCK mode (0 VRAM)..."
+    Write-Host "Starting gateway in MOCK mode (0 VRAM)..."
+} elseif ($Engine) {
+    $env:MINICPM_ENGINE = $Engine
+    Write-Host "Starting gateway with engine=$Engine ..."
 } else {
     Remove-Item Env:MINICPM_ENGINE -ErrorAction SilentlyContinue
-    Write-Host "Starting MiniCPM-o 4.5 LAN voice gateway..."
+    Write-Host "Starting LAN voice gateway (config.yaml default)..."
 }
 
 Push-Location $serverDir

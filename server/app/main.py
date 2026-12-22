@@ -60,10 +60,27 @@ def setup_chat_live_logger() -> logging.Logger:
 chat_log = setup_chat_live_logger()
 
 
+def _deep_merge(base: dict, override: dict) -> dict:
+    merged = dict(base)
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(merged.get(k), dict):
+            merged[k] = _deep_merge(merged[k], v)
+        else:
+            merged[k] = v
+    return merged
+
+
 def load_config(config_path: Optional[Path] = None) -> dict:
     path = config_path or Path(os.environ.get("MINICPM_CONFIG", SERVER_DIR / "config.yaml"))
     with open(path, "r", encoding="utf-8") as f:
-        cfg = yaml.safe_load(f)
+        cfg = yaml.safe_load(f) or {}
+    local_path = path.parent / "config.local.yaml"
+    if local_path.exists():
+        with open(local_path, "r", encoding="utf-8") as f:
+            local_cfg = yaml.safe_load(f) or {}
+        if isinstance(local_cfg, dict):
+            cfg = _deep_merge(cfg, local_cfg)
+            logger.info("Merged local config override: %s", local_path.name)
     cfg["_config_dir"] = str(path.parent)
     return cfg
 
@@ -80,6 +97,11 @@ def build_engine(cfg: dict) -> OmniEngine:
 
         cfg_dir = Path(cfg.get("_config_dir", SERVER_DIR))
         return MiniCpmOEngine(eng_cfg, base_dir=cfg_dir)
+    if eng_type == "pipeline":
+        from .engines.pipeline import PipelineEngine
+
+        cfg_dir = Path(cfg.get("_config_dir", SERVER_DIR))
+        return PipelineEngine(cfg, base_dir=cfg_dir)
     raise ValueError(f"Unsupported engine type: {eng_type}")
 
 
@@ -94,9 +116,14 @@ def create_app(config: Optional[dict] = None, engine: Optional[OmniEngine] = Non
     async def lifespan(app: FastAPI):
         logger.info("Loading engine: %s", app_engine.name)
         await app_engine.load()
-        await web_helper.load()
+        if not getattr(app_engine, "handles_asr_and_web", False):
+            await web_helper.load()
         logger.info("Engine ready: %s (VRAM=%.2f GB)", app_engine.name, app_engine.vram_used_gb())
-        ref_name = Path(str(cfg.get("engine", {}).get("ref_audio_path", ""))).name or "default"
+        if getattr(app_engine, "handles_asr_and_web", False):
+            ref_path = str(cfg.get("pipeline", {}).get("tts", {}).get("ref_audio_path", ""))
+        else:
+            ref_path = str(cfg.get("engine", {}).get("ref_audio_path", ""))
+        ref_name = Path(ref_path).name if ref_path else "default"
         chat_log.info(
             "[状态] 网关已就绪 | 引擎=%s | 音色=%s | 显存=%.2f GB",
             app_engine.name,
@@ -126,6 +153,20 @@ def create_app(config: Optional[dict] = None, engine: Optional[OmniEngine] = Non
                 "active_devices": list(active_sessions.keys()),
             }
         )
+
+    @app.get("/api/speakers")
+    async def api_speakers():
+        fn = getattr(app_engine, "list_speakers_info", None)
+        if callable(fn):
+            return JSONResponse({"supported": True, "speakers": fn()})
+        return JSONResponse({"supported": False, "speakers": []})
+
+    @app.get("/api/memory")
+    async def api_memory():
+        fn = getattr(app_engine, "get_memory_snapshot", None)
+        if callable(fn):
+            return JSONResponse({"supported": True, "memory": fn()})
+        return JSONResponse({"supported": False, "memory": None})
 
     @app.websocket("/ws")
     async def websocket_endpoint(

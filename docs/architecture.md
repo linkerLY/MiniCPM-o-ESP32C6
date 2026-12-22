@@ -84,3 +84,14 @@ ESP32-C6 **无 PSRAM**，因此固件严格避免 `loop()` 内动态堆分配，
 
 - **线程安全打断**：`abortPlayback()` 不跨任务触碰 `play_stereo_buf_` 或 `spk_handle_`，仅原子清队列、置位 `cancelled_up_to_`、通过带互斥锁的 `BoardPower::setPaEnabled(false)` 即时关断功放。
 - **零 BLE**：固件绝不初始化 `BLEDevice`，规避 Arduino-ESP32 `3.3.0` BLE 反初始化断言崩溃。
+
+## 6. `v2.0.0` 架构演进
+
+1. **方案 B 模块化流水线引擎（`server/app/engines/pipeline/`）**：
+   - 在不改动 `OmniEngine` 核心协议契约的前提下，新增 `asr.py`（SenseVoice INT8 ONNX / `faster-whisper` 回退）、`speaker_id.py`（CAM++ 家庭声纹识别与热加载）、`llm.py`（OpenAI SSE + Tool Calling）、`memory.py`（本地原子 JSON 长期记忆 + 异步 LLM 压缩）、`tts.py`（VoxCPM-0.5B `prompt_cache` 流式克隆）、`text_splitter.py`（口语清洗与首句激进切分）和 `engine.py`（并发两级流水线编排与纯标点过滤）。
+   - `main.py` 支持深度合并 `config.local.yaml`，并新增只读接口 `GET /api/speakers` 与 `GET /api/memory`。
+   - `pipeline` 模式下关闭每 4 轮自动清记忆逻辑，改为 `PersistentMemoryStore` 维护长期家庭事实与摘要。
+2. **ESP32-C6 参考帧耦合回声消除（`audio_engine.{h,cpp}`）**：
+   - `c6_play` 将每帧扬声器 `play_rms` / `play_peak` 与时间戳写入 24 帧（480 ms）环形参考缓冲 `ref_hist_`；`c6_cap` 在播放态扫描最近 `380 ms` 耦合窗口动态估计 `echo_gain_` / `echo_peak_gain_`，结合 `1.5 s` 开播校准期、提高后的双讲/停顿残差门限、保护窗内主动读取排空 I2S RX DMA 及 `900 ms` 本底噪声冻结，彻底抑制外放自打断。
+3. **小猪佩奇 1-bit 墨水屏头像（`src/ui/peppa_avatar.h`）**：
+   - 由 `scripts/gen_peppa_bitmap.py` 4× 超采样生成 `160 × 148`（`2,960 B`）点阵并避让右上角电量区域，替代原像素笑脸；局部刷新机制保持不变。

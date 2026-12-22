@@ -179,13 +179,17 @@ void AudioEngine::abortPlayback(uint32_t cancel_turn_id) {
     rx_count_.store(0);
     play_end_received_.store(false);
     awaiting_playback_.store(false);
-    play_rms_env_.store(0.0f);
+    ref_write_seq_.store(0, std::memory_order_release);
+    memset(ref_hist_, 0, sizeof(ref_hist_));
+    last_nonzero_play_ms_.store(0);
     barge_streak_ = 0;
     // Thread-safe mute without touching play_stereo_buf_/spk_handle_ owned by playback task.
     if (speaking_.exchange(false)) {
         if (power_) power_->setPaEnabled(false);
     }
-    echo_guard_until_ms_ = millis() + 200;
+    uint32_t now_ms = millis();
+    echo_guard_until_ms_ = now_ms + 300;
+    noise_floor_hold_until_ms_ = now_ms + 600;
 }
 
 void AudioEngine::writeStereoSilence(int blocks) {
@@ -386,46 +390,93 @@ void AudioEngine::tickCapture() {
         last_peak_.store(peak);
 
         uint32_t elapsed = now_ms_guard - play_started_ms_.load();
-        if (elapsed < 1000) {
-            if (rms > echo_rms_peak_) echo_rms_peak_ = rms;
+        float ref_rms_max = 0.0f;
+        int32_t ref_peak_max = 0;
+        uint32_t wseq = ref_write_seq_.load(std::memory_order_acquire);
+        uint32_t scan = wseq < kRefHistFrames ? wseq : static_cast<uint32_t>(kRefHistFrames);
+        for (uint32_t i = 0; i < scan; ++i) {
+            const RefFrame& rf = ref_hist_[(wseq - 1 - i) % kRefHistFrames];
+            if (rf.ts_ms == 0) continue;
+            if (static_cast<uint32_t>(now_ms_guard - rf.ts_ms) <= 380) {
+                if (rf.rms > ref_rms_max) ref_rms_max = rf.rms;
+                if (rf.peak > ref_peak_max) ref_peak_max = rf.peak;
+            }
+        }
+        uint32_t last_nz = last_nonzero_play_ms_.load();
+        uint32_t quiet_ms = last_nz == 0 ? 0 : static_cast<uint32_t>(now_ms_guard - last_nz);
+
+        if (elapsed < 1500) {
+            if (ref_rms_max >= 500.0f) {
+                float ratio = rms / ref_rms_max;
+                if (ratio > echo_gain_) {
+                    echo_gain_ = echo_gain_ * 0.55f + ratio * 0.45f;
+                } else {
+                    echo_gain_ = echo_gain_ * 0.998f + ratio * 0.002f;
+                }
+                if (echo_gain_ < 0.55f) echo_gain_ = 0.55f;
+                if (echo_gain_ > 3.2f) echo_gain_ = 3.2f;
+            }
+            if (ref_peak_max >= 1500) {
+                float pratio = static_cast<float>(peak) / static_cast<float>(ref_peak_max);
+                if (pratio > echo_peak_gain_) {
+                    echo_peak_gain_ = echo_peak_gain_ * 0.55f + pratio * 0.45f;
+                } else {
+                    echo_peak_gain_ = echo_peak_gain_ * 0.998f + pratio * 0.002f;
+                }
+                if (echo_peak_gain_ < 0.55f) echo_peak_gain_ = 0.55f;
+                if (echo_peak_gain_ > 3.2f) echo_peak_gain_ = 3.2f;
+            }
             barge_streak_ = 0;
-            play_quiet_frames_ = 0;
             return;
         }
-        float prms = play_rms_env_.load();
-        if (prms < 400.0f) {
-            if (play_quiet_frames_ < 50) play_quiet_frames_++;
-        } else {
-            play_quiet_frames_ = 0;
-        }
-        bool pause_barge = (play_quiet_frames_ >= 12) &&
-                           (rms >= fmaxf(650.0f, noise_floor_ * 4.0f + 250.0f)) &&
-                           (peak >= 2200);
-        bool loud_barge = (rms >= fmaxf(3200.0f, echo_rms_peak_ * 1.85f + 600.0f)) &&
-                          (peak >= 9000);
+
+        float pred_echo_rms = ref_rms_max * echo_gain_;
+        float pred_echo_peak = static_cast<float>(ref_peak_max) * echo_peak_gain_;
+
+        bool pause_barge = (ref_rms_max < 150.0f) &&
+                           (quiet_ms >= 480) &&
+                           (rms >= fmaxf(1000.0f, noise_floor_ * 4.5f + 400.0f)) &&
+                           (peak >= 3000);
+        bool loud_barge = (rms >= fmaxf(4800.0f, pred_echo_rms * 2.45f + 1400.0f)) &&
+                          (static_cast<float>(peak) >= fmaxf(13000.0f, pred_echo_peak * 2.0f + 2800.0f));
         if (pause_barge || loud_barge) {
             barge_streak_++;
         } else {
-            barge_streak_ = 0;
-            if (prms >= 400.0f && rms > echo_rms_peak_) {
-                echo_rms_peak_ = echo_rms_peak_ * 0.7f + rms * 0.3f;
-            } else {
-                echo_rms_peak_ = fmaxf(900.0f, echo_rms_peak_ * 0.996f);
+            if (barge_streak_ == 0 && ref_rms_max >= 500.0f) {
+                float ratio = rms / ref_rms_max;
+                if (ratio > echo_gain_) {
+                    echo_gain_ = echo_gain_ * 0.55f + ratio * 0.45f;
+                } else {
+                    echo_gain_ = echo_gain_ * 0.998f + ratio * 0.002f;
+                }
+                if (echo_gain_ < 0.55f) echo_gain_ = 0.55f;
+                if (echo_gain_ > 3.2f) echo_gain_ = 3.2f;
             }
+            if (barge_streak_ == 0 && ref_peak_max >= 1500) {
+                float pratio = static_cast<float>(peak) / static_cast<float>(ref_peak_max);
+                if (pratio > echo_peak_gain_) {
+                    echo_peak_gain_ = echo_peak_gain_ * 0.55f + pratio * 0.45f;
+                } else {
+                    echo_peak_gain_ = echo_peak_gain_ * 0.998f + pratio * 0.002f;
+                }
+                if (echo_peak_gain_ < 0.55f) echo_peak_gain_ = 0.55f;
+                if (echo_peak_gain_ > 3.2f) echo_peak_gain_ = 3.2f;
+            }
+            barge_streak_ = 0;
         }
         if (now_ms_guard - last_play_mic_log_ms_ >= 2000) {
             last_play_mic_log_ms_ = now_ms_guard;
-            Serial.printf("[MIC-PLAY] rms=%.1f peak=%ld echo=%.1f play=%.1f quiet=%u streak=%u\n",
-                          rms, static_cast<long>(peak), echo_rms_peak_, prms,
-                          static_cast<unsigned>(play_quiet_frames_), static_cast<unsigned>(barge_streak_));
+            Serial.printf("[MIC-PLAY] rms=%.1f peak=%ld ref=%.1f pred=%.1f gain=%.2f quiet_ms=%lu streak=%u\n",
+                          rms, static_cast<long>(peak), ref_rms_max, pred_echo_rms, echo_gain_,
+                          static_cast<unsigned long>(quiet_ms), static_cast<unsigned>(barge_streak_));
         }
-        uint8_t need = pause_barge ? 5 : 6;
-        if (barge_streak_ >= need) {  // 100-120 ms consecutive voice while speaking
+        uint8_t need = pause_barge ? 9 : 11;
+        if (barge_streak_ >= need) {  // 180-220 ms consecutive voice while speaking
             barge_streak_ = 0;
             voice_barge_in_.store(true);
-            Serial.printf("[BARGE] voice detected rms=%.1f peak=%ld echo=%.1f play=%.1f quiet=%u\n",
-                          rms, static_cast<long>(peak), echo_rms_peak_, prms,
-                          static_cast<unsigned>(play_quiet_frames_));
+            Serial.printf("[BARGE] voice detected rms=%.1f peak=%ld ref=%.1f pred=%.1f gain=%.2f quiet_ms=%lu\n",
+                          rms, static_cast<long>(peak), ref_rms_max, pred_echo_rms, echo_gain_,
+                          static_cast<unsigned long>(quiet_ms));
         }
         return;
     }
@@ -435,7 +486,12 @@ void AudioEngine::tickCapture() {
         pre_count_ = 0;
         silence_frames_ = 0;
         voice_hit_streak_ = 0;
-        delay(5);
+        // Actively drain stale I2S RX DMA frames during guard/awaiting windows
+        auto mic = static_cast<esp_codec_dev_handle_t>(mic_handle_);
+        int rerr = esp_codec_dev_read(mic, cap_stereo_buf_, sizeof(cap_stereo_buf_));
+        if (rerr != ESP_OK) {
+            delay(5);
+        }
         return;
     }
 
@@ -465,7 +521,8 @@ void AudioEngine::tickCapture() {
     float rms = sqrtf(static_cast<float>(sum_sq) / kFrameSamples);
 
     // Calibrated adaptive noise floor for C6_ePaper_1_54 MEMS mic
-    if (!in_utterance_) {
+    uint32_t now_ms = millis();
+    if (!in_utterance_ && static_cast<int32_t>(now_ms - noise_floor_hold_until_ms_) >= 0) {
         noise_floor_ = noise_floor_ * 0.96f + rms * 0.04f;
         if (noise_floor_ < 15.0f) noise_floor_ = 15.0f;
         if (noise_floor_ > 350.0f) noise_floor_ = 350.0f;
@@ -476,7 +533,6 @@ void AudioEngine::tickCapture() {
     last_peak_.store(peak);
     last_thr_.store(start_thresh);
 
-    uint32_t now_ms = millis();
     if (now_ms - last_mic_log_ms_ >= 1000) {
         last_mic_log_ms_ = now_ms;
         Serial.printf("[MIC] rms=%.1f peak=%ld floor=%.1f thr=%.1f talk=%d\n",
@@ -550,20 +606,26 @@ void AudioEngine::tickPlayback() {
             delay(50);
             if (power_) power_->setPaEnabled(false);
             speaking_.store(false);
-            play_rms_env_.store(0.0f);
+            ref_write_seq_.store(0, std::memory_order_release);
+            last_nonzero_play_ms_.store(0);
             awaiting_playback_.store(false);
             play_end_received_.store(false);
-            echo_guard_until_ms_ = millis() + 450;
+            uint32_t now_ms = millis();
+            echo_guard_until_ms_ = now_ms + 600;
+            noise_floor_hold_until_ms_ = now_ms + 900;
         } else if (speaking_.load() && !play_end_received_.load() &&
                    static_cast<int32_t>(millis() - last_play_frame_ms_.load()) >= 3500) {
             writeStereoSilence(2);
             delay(30);
             if (power_) power_->setPaEnabled(false);
             speaking_.store(false);
-            play_rms_env_.store(0.0f);
+            ref_write_seq_.store(0, std::memory_order_release);
+            last_nonzero_play_ms_.store(0);
             awaiting_playback_.store(false);
             play_end_received_.store(false);
-            echo_guard_until_ms_ = millis() + 450;
+            uint32_t now_ms = millis();
+            echo_guard_until_ms_ = now_ms + 600;
+            noise_floor_hold_until_ms_ = now_ms + 900;
             playback_idle_timed_out_.store(true);
             Serial.println("[AUDIO] playback idle timeout -> listening");
         } else if (!speaking_.load() && play_end_received_.load()) {
@@ -584,14 +646,17 @@ void AudioEngine::tickPlayback() {
             power_->setPaEnabled(true);
             delay(45);  // Allow NS4150B amp to exit shutdown cleanly
         }
-        play_started_ms_.store(millis());
-        play_rms_env_.store(0.0f);
-        echo_rms_peak_ = 1200.0f;
-        play_quiet_frames_ = 0;
+        uint32_t now_ms = millis();
+        play_started_ms_.store(now_ms);
+        memset(ref_hist_, 0, sizeof(ref_hist_));
+        ref_write_seq_.store(0, std::memory_order_release);
+        last_nonzero_play_ms_.store(now_ms);
+        echo_gain_ = 0.90f;
+        echo_peak_gain_ = 0.90f;
         barge_streak_ = 0;
         speaking_.store(true);
         awaiting_playback_.store(false);
-        last_play_frame_ms_.store(millis());
+        last_play_frame_ms_.store(now_ms);
     }
 
     size_t tail = rx_tail_.load();
@@ -612,16 +677,23 @@ void AudioEngine::tickPlayback() {
 
     if (decoded > 0) {
         uint64_t play_sq = 0;
+        int32_t play_peak = 0;
         for (size_t i = 0; i < decoded; ++i) {
             int16_t s = play_mono_buf_[i];
             play_stereo_buf_[i * 2] = s;
             play_stereo_buf_[i * 2 + 1] = s;
+            int32_t a = s < 0 ? -int32_t(s) : int32_t(s);
+            if (a > play_peak) play_peak = a;
             play_sq += static_cast<uint64_t>(int32_t(s) * int32_t(s));
         }
         float play_rms = sqrtf(static_cast<float>(play_sq) / decoded);
-        float cur_env = play_rms_env_.load();
-        float next_env = (play_rms > cur_env) ? play_rms : (cur_env * 0.92f);
-        play_rms_env_.store(next_env);
+        uint32_t now_ms = millis();
+        uint32_t seq = ref_write_seq_.load(std::memory_order_relaxed);
+        ref_hist_[seq % kRefHistFrames] = {now_ms, play_rms, play_peak};
+        ref_write_seq_.store(seq + 1, std::memory_order_release);
+        if (play_rms >= 180.0f) {
+            last_nonzero_play_ms_.store(now_ms);
+        }
         esp_codec_dev_write(static_cast<esp_codec_dev_handle_t>(spk_handle_), play_stereo_buf_, decoded * 2 * sizeof(int16_t));
         played_ms_.fetch_add(static_cast<uint32_t>((decoded * 1000) / kAudioRate));
         last_play_frame_ms_.store(millis());

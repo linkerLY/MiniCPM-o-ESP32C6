@@ -12,6 +12,11 @@ models/
 build/
 logs/
 firmware/c6_minicpm_voice/wifi_secrets.h
+server/config.local.yaml
+
+# Local persistent memory, speaker voiceprints & enrollment audio
+data/
+assets/speakers/
 
 # Runtime audio dumps & large media/binary files (provide download links in README)
 *.wav

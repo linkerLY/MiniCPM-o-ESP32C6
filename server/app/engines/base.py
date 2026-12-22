@@ -16,13 +16,19 @@ class EngineChunk:
     sample_rate: int = 24000
     text: str = ""
     done: bool = False
+    user_transcript: str = ""
+    speaker_label: str = ""
+    web_context: str = ""
 
 
 class OmniEngine(ABC):
-    """Unified interface for MockEngine and MiniCpmOEngine."""
+    """Unified interface for MockEngine, MiniCpmOEngine, and PipelineEngine."""
 
     name: str = "base"
     output_sample_rate: int = 24000
+    handles_asr_and_web: bool = False
+    auto_reset_enabled: bool = True
+    preferred_max_reply_seconds: Optional[float] = None
 
     @abstractmethod
     async def load(self) -> None:

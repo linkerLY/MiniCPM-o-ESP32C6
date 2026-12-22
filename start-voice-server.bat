@@ -35,6 +35,14 @@ if /I "%~1"=="mock" (
     set "MINICPM_ENGINE=mock"
     set "MODE_LABEL=MiniCPM-o Gateway [MOCK MODE - 0 VRAM]"
     if not "%~2"=="" set "PORT=%~2"
+) else if /I "%~1"=="pipeline" (
+    set "MINICPM_ENGINE=pipeline"
+    set "MODE_LABEL=Voice Gateway [PIPELINE MODE: SenseVoice + DeepSeek + VoxCPM]"
+    if not "%~2"=="" set "PORT=%~2"
+) else if /I "%~1"=="minicpm_o" (
+    set "MINICPM_ENGINE=minicpm_o"
+    set "MODE_LABEL=MiniCPM-o 4.5 Voice Gateway"
+    if not "%~2"=="" set "PORT=%~2"
 ) else (
     set "MINICPM_ENGINE="
     if not "%~1"=="" set "PORT=%~1"
