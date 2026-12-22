@@ -1,0 +1,53 @@
+# MiniCPM-o 4.5 LAN Voice Gateway Configuration
+
+server:
+  host: "0.0.0.0"
+  port: 8765
+  device_token: "change-me-c6-home"
+  allow_anonymous: false
+
+engine:
+  # "mock" for zero-VRAM loopback testing, "minicpm_o" for MiniCPM-o 4.5 real inference
+  type: "minicpm_o"
+  model_dir: "../models/MiniCPM-o-4_5"
+  # Keep vision disabled to stay safely inside 16 GB VRAM
+  init_vision: false
+  init_audio: true
+  init_tts: true
+  quantization: "4bit"  # "4bit" | "bf16"
+  # Optional reference voice WAV (16kHz mono PCM16) for voice cloning
+  ref_audio_path: "../assets/ref_audio/peppa_boring_toy.wav"
+  system_prompt: >-
+    你是小猪佩奇，一个天真可爱、活泼爱笑的小朋友，喜欢和弟弟乔治一起跳泥坑。
+    请用简单易懂、俏皮可爱的中文口语陪小朋友聊天，每次回复控制在3到5句话（约12到20秒），
+    讲小故事或科普问题时可以生动完整一些，偶尔提一个有趣的小问题引导小朋友继续说。
+    绝对不要输出任何不适合儿童的内容、网址或表情符号。
+  max_reply_seconds: 25.0
+  max_new_tokens: 180
+  # Periodically soft-reset KV cache to keep VRAM flat during long chats
+  reset_every_turns: 4
+  vram_reset_threshold_gb: 14.2
+  temperature: 0.7
+
+audio:
+  device_sample_rate: 16000
+  model_input_rate: 16000
+  model_output_rate: 24000
+  codec: "adpcm"  # "adpcm" | "pcm16"
+  frame_ms: 20
+  # Silence duration before ending an utterance turn when DTX pauses
+  turn_silence_ms: 1000
+  # Credit window pacing
+  default_rx_buf_bytes: 20480
+  low_watermark_bytes: 512
+
+child_safety:
+  idle_timeout_seconds: 300
+
+web_search:
+  enabled: true
+  asr_model_dir: "../models/faster-whisper-tiny"
+  default_city: "北京"
+  default_lat: 39.9042
+  default_lon: 116.4074
+  timeout_seconds: 3.5

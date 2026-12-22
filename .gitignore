@@ -1,0 +1,24 @@
+# Python virtual environment & caches
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Model weights & caches (stored inside MiniCPM-o/models/)
+models/
+
+# Firmware build outputs & local secrets
+build/
+logs/
+firmware/c6_minicpm_voice/wifi_secrets.h
+
+# Runtime audio dumps & large media/binary files (provide download links in README)
+*.wav
+!assets/ref_audio/.gitkeep
+*.mp3
+*.m4a
+*.m4s
+*.mp4
+*.bin
+*.elf
